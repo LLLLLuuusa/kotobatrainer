@@ -1,0 +1,102 @@
+{
+  "name": "kotobatrainer",
+  "displayName": "KotobaTrainer",
+  "description": "Practice Japanese vocabulary in the VS Code sidebar.",
+  "version": "0.0.2",
+  "publisher": "kotobatrainer",
+  "engines": {
+    "vscode": "^1.80.0"
+  },
+  "categories": [
+    "Other"
+  ],
+  "activationEvents": [
+    "onView:kotobatrainer.practice"
+  ],
+  "main": "./out/extension.js",
+  "contributes": {
+    "views": {
+      "explorer": [
+        {
+          "type": "webview",
+          "id": "kotobatrainer.practice",
+          "name": "KotobaTrainer"
+        }
+      ]
+    },
+    "commands": [
+      {
+        "command": "kotobatrainer.chooseVocabulary",
+        "title": "KotobaTrainer: Choose Vocabulary",
+        "icon": "$(book)"
+      },
+      {
+        "command": "kotobatrainer.toggleHidden",
+        "title": "KotobaTrainer: Hide or Show Practice",
+        "icon": "$(eye)"
+      },
+      {
+        "command": "kotobatrainer.openSettings",
+        "title": "KotobaTrainer: Settings",
+        "icon": "$(gear)"
+      },
+      {
+        "command": "kotobatrainer.openOcrDiagnostics",
+        "title": "KotobaTrainer: Open OCR Diagnostics"
+      }
+    ],
+    "keybindings": [
+      {
+        "command": "kotobatrainer.toggleHidden",
+        "key": "ctrl+alt+h",
+        "when": "view == kotobatrainer.practice"
+      }
+    ],
+    "menus": {
+      "view/title": [
+        {
+          "command": "kotobatrainer.chooseVocabulary",
+          "when": "view == kotobatrainer.practice",
+          "group": "navigation"
+        },
+        {
+          "command": "kotobatrainer.toggleHidden",
+          "when": "view == kotobatrainer.practice",
+          "group": "navigation"
+        },
+        {
+          "command": "kotobatrainer.openSettings",
+          "when": "view == kotobatrainer.practice",
+          "group": "navigation"
+        }
+      ]
+    }
+  },
+  "scripts": {
+    "vscode:prepublish": "npm run compile",
+    "compile": "tsc -p ./",
+    "watch": "tsc -watch -p ./",
+    "pretest": "npm run compile && npm run lint",
+    "lint": "eslint src",
+    "test": "vscode-test"
+  },
+  "devDependencies": {
+    "@types/mocha": "^10.0.10",
+    "@types/node": "24.x",
+    "@types/pngjs": "^6.0.5",
+    "@types/vscode": "1.80.0",
+    "@vscode/test-cli": "^0.0.15",
+    "@vscode/test-electron": "^3.0.0",
+    "eslint": "^10.5.0",
+    "typescript": "^6.0.3",
+    "typescript-eslint": "^8.61.1"
+  },
+  "overrides": {
+    "diff": "^8.0.4",
+    "serialize-javascript": "^7.0.6"
+  },
+  "dependencies": {
+    "exceljs": "^4.4.0",
+    "pngjs": "^7.0.0"
+  }
+}
