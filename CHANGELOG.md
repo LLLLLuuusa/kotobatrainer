@@ -4,6 +4,10 @@ All notable changes to the "kotobatrainer" extension will be documented in this 
 
 Check [Keep a Changelog](http://keepachangelog.com/) for recommendations on how to structure this file.
 
+## [0.0.4]
+
+- Remove the extra hint shown on kana-to-Chinese questions.
+
 ## [0.0.3]
 
 - Add a “忘了” button that skips the current word and moves to the next question.

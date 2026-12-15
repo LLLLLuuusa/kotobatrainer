@@ -91,7 +91,7 @@ export function buildWebviewHtml(cspSource: string, nonce: string): string {
 					'<label for="japanese-answer">日语答案（可修改）</label><input id="japanese-answer" value="' + esc(question.forgotten ? '' : question.answer) + '" autocomplete="off" placeholder="识别后可修改，也可直接输入">' +
 					'<div class="row" style="margin-top:8px"><button id="save-japanese-answer" ' + (state.busy ? 'disabled' : '') + '>保存日语答案</button><button class="secondary" id="forget-answer" ' + (state.busy ? 'disabled' : '') + '>忘了</button></div>';
 			} else {
-				input = '<p class="muted">这个假名可能对应多个单词，答对其中一个即可。</p><label for="chinese-answer">中文含义</label><input id="chinese-answer" value="' + esc(question.forgotten ? '' : question.answer) + '" autocomplete="off" placeholder="输入中文答案">' +
+				input = '<label for="chinese-answer">中文含义</label><input id="chinese-answer" value="' + esc(question.forgotten ? '' : question.answer) + '" autocomplete="off" placeholder="输入中文答案">' +
 					'<div class="row" style="margin-top:8px"><button id="save-answer">保存本题</button><button class="secondary" id="forget-answer">忘了</button></div>';
 			}
 			const savedNote = question.forgotten ? '<p class="warning">本题已标记为忘了</p>' : (question.answer ? '<p class="success">本题已保存</p>' : '<p class="muted">已完成 ' + answerCount() + ' / ' + total + ' 题</p>');

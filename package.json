@@ -2,7 +2,7 @@
   "name": "kotobatrainer",
   "displayName": "KotobaTrainer",
   "description": "Practice Japanese vocabulary in the VS Code sidebar.",
-  "version": "0.0.3",
+  "version": "0.0.4",
   "publisher": "kotobatrainer",
   "engines": {
     "vscode": "^1.80.0"
