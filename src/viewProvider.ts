@@ -1,7 +1,7 @@
 import { randomBytes } from 'node:crypto';
 import * as vscode from 'vscode';
-import { createPracticeSession, type GradeResult, type PracticeRecord, type PracticeSession, type VocabularyEntry } from './domain';
-import { buildGradingPrompt, parseGradeResponse, requestAiGrading } from './grading';
+import { createPracticeSession, entriesSharingKana, isKanaDirection, isQuestionSettled, type GradeResult, type PracticeRecord, type PracticeSession, type VocabularyEntry } from './domain';
+import { answeredQuestions, buildGradingPrompt, finalizeGrades, parseGradeResponse, requestAiGrading } from './grading';
 import { handwritingConfidenceThreshold, JapaneseHandwritingRecognizer } from './handwriting';
 import { findDefaultVocabulary, TrainerStorage, type PersistedProgress, type TrainerConfiguration } from './storage';
 import { buildWebviewHtml } from './webview';
@@ -157,6 +157,9 @@ export class TrainerViewProvider implements vscode.WebviewViewProvider {
 			case 'saveJapaneseAnswer':
 				await this.saveJapaneseAnswer(message.questionId ?? '', message.answer ?? '');
 				break;
+			case 'forget':
+				await this.forgetQuestion(message.questionId ?? '');
+				break;
 			case 'recognize':
 				await this.recognizeAnswer(message.questionId ?? '', message.image ?? '');
 				break;
@@ -182,6 +185,7 @@ export class TrainerViewProvider implements vscode.WebviewViewProvider {
 		}
 		try {
 			this.entries = await this.readVocabulary(vscode.Uri.file(this.configuration.vocabularyUri));
+			this.attachAccepted(this.session);
 		} catch (error) {
 			this.entries = [];
 			this.error = error instanceof Error ? error.message : String(error);
@@ -215,6 +219,7 @@ export class TrainerViewProvider implements vscode.WebviewViewProvider {
 			throw new Error(`题目数量必须介于 1 和 ${this.entries.length} 之间。`);
 		}
 		this.session = createPracticeSession(this.entries, questionCount);
+		this.attachAccepted(this.session);
 		this.grades = null;
 		this.currentIndex = 0;
 		this.error = '';
@@ -234,7 +239,7 @@ export class TrainerViewProvider implements vscode.WebviewViewProvider {
 
 	private async saveTypedAnswer(questionId: string, answer: string): Promise<void> {
 		const question = this.getQuestion(questionId);
-		if (question.direction !== 'ja-to-zh') {
+		if (!isKanaDirection(question.direction)) {
 			throw new Error('中文 → 日语题必须使用手写画板作答。');
 		}
 		const trimmed = answer.trim();
@@ -242,6 +247,7 @@ export class TrainerViewProvider implements vscode.WebviewViewProvider {
 			throw new Error('请输入中文答案。');
 		}
 		question.answer = trimmed;
+		question.forgotten = false;
 		question.answeredAt = new Date().toISOString();
 		this.error = '';
 		this.notice = '本题答案已保存。';
@@ -259,6 +265,7 @@ export class TrainerViewProvider implements vscode.WebviewViewProvider {
 			throw new Error('请输入日语答案。');
 		}
 		question.answer = trimmed;
+		question.forgotten = false;
 		question.answeredAt = new Date().toISOString();
 		this.error = '';
 		this.notice = '日语答案已保存。';
@@ -292,6 +299,7 @@ export class TrainerViewProvider implements vscode.WebviewViewProvider {
 				return;
 			}
 			question.answer = result.text.trim();
+			question.forgotten = false;
 			question.answeredAt = new Date().toISOString();
 			question.handwritingImage = image;
 			question.handwritingConfidence = result.confidence;
@@ -303,16 +311,50 @@ export class TrainerViewProvider implements vscode.WebviewViewProvider {
 		this.postState();
 	}
 
+	private async forgetQuestion(questionId: string): Promise<void> {
+		if (!this.session) {
+			throw new Error('当前没有练习会话。');
+		}
+		const question = this.getQuestion(questionId);
+		const index = this.session.questions.findIndex((candidate) => candidate.id === question.id);
+		question.answer = '';
+		question.forgotten = true;
+		question.answeredAt = new Date().toISOString();
+		delete question.handwritingImage;
+		delete question.handwritingConfidence;
+		if (index >= 0 && index < this.session.questions.length - 1) {
+			this.currentIndex = index + 1;
+		}
+		this.error = '';
+		this.notice = index >= 0 && index < this.session.questions.length - 1
+			? '已标记为忘了，跳到下一题。'
+			: '已标记为忘了。';
+		await this.saveProgress();
+		this.postState();
+	}
+
 	private async copyPrompt(): Promise<void> {
-		const session = this.requireAnsweredSession();
-		await vscode.env.clipboard.writeText(buildGradingPrompt(session));
+		const session = this.prepareSession(this.requireAnsweredSession());
+		const answered = answeredQuestions(session);
+		if (answered.questions.length === 0) {
+			throw new Error('本次题目都选择了忘了，直接阅卷即可。');
+		}
+		await vscode.env.clipboard.writeText(buildGradingPrompt(answered));
 		this.error = '';
 		this.notice = '阅卷提示词已复制。';
 		this.postState();
 	}
 
 	private async autoGrade(): Promise<void> {
-		const session = this.requireAnsweredSession();
+		const session = this.prepareSession(this.requireAnsweredSession());
+		const answered = answeredQuestions(session);
+		if (answered.questions.length === 0) {
+			await this.applyGrades(finalizeGrades(session, []));
+			this.error = '';
+			this.notice = '已完成本次阅卷。';
+			this.postState();
+			return;
+		}
 		if (!this.configuration.baseUrl || !this.configuration.model) {
 			throw new Error('请先在「设置」中填写 Agent API 地址和模型。');
 		}
@@ -324,9 +366,9 @@ export class TrainerViewProvider implements vscode.WebviewViewProvider {
 				this.configuration.baseUrl,
 				this.configuration.model,
 				this.configuration.apiKey,
-				session,
+				answered,
 			);
-			await this.applyGrades(parseGradeResponse(response, session));
+			await this.applyGrades(finalizeGrades(session, parseGradeResponse(response, answered)));
 		} finally {
 			this.busy = '';
 		}
@@ -335,8 +377,10 @@ export class TrainerViewProvider implements vscode.WebviewViewProvider {
 	}
 
 	private async manualGrade(response: string): Promise<void> {
-		const session = this.requireAnsweredSession();
-		await this.applyGrades(parseGradeResponse(response, session));
+		const session = this.prepareSession(this.requireAnsweredSession());
+		const answered = answeredQuestions(session);
+		const answeredResults = answered.questions.length === 0 ? [] : parseGradeResponse(response, answered);
+		await this.applyGrades(finalizeGrades(session, answeredResults));
 		this.error = '';
 		this.notice = '阅卷结果已保存。';
 		this.postState();
@@ -359,7 +403,7 @@ export class TrainerViewProvider implements vscode.WebviewViewProvider {
 				createdAt: question.answeredAt,
 				direction: question.direction,
 				vocabulary: question.vocabulary,
-				answer: question.answer,
+				answer: question.forgotten ? '忘了' : question.answer,
 				result: grade.result,
 				reason: grade.reason,
 			};
@@ -382,10 +426,28 @@ export class TrainerViewProvider implements vscode.WebviewViewProvider {
 		if (!this.session) {
 			throw new Error('当前没有练习会话。');
 		}
-		if (this.session.questions.some((question) => !question.answer.trim())) {
+		if (this.session.questions.some((question) => !isQuestionSettled(question))) {
 			throw new Error('请先完成本次练习中的所有题目。');
 		}
 		return this.session;
+	}
+
+	private prepareSession(session: PracticeSession): PracticeSession {
+		this.attachAccepted(session);
+		return session;
+	}
+
+	private attachAccepted(session: PracticeSession | null): void {
+		if (!session || this.entries.length === 0) {
+			return;
+		}
+		for (const question of session.questions) {
+			if (!isKanaDirection(question.direction)) {
+				continue;
+			}
+			const matches = entriesSharingKana(this.entries, question.vocabulary.kana);
+			question.accepted = matches.length > 0 ? matches : [question.vocabulary];
+		}
 	}
 
 	private getQuestion(questionId: string) {

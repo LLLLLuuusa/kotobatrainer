@@ -65,7 +65,16 @@ export function buildWebviewHtml(cspSource: string, nonce: string): string {
 		function esc(value) { return String(value ?? '').replace(/[&<>"']/g, (char) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[char]); }
 		function send(type, payload) { vscode.postMessage(Object.assign({ type: type }, payload || {})); }
 		function setHidden(value) { state.hidden = value; overlay.classList.toggle('visible', value); }
-		function answerCount() { return state.session ? state.session.questions.filter((question) => question.answer && question.answer.trim()).length : 0; }
+		function isKana(question) { return question.direction === 'kana-to-zh' || question.direction === 'ja-to-zh'; }
+		function settled(question) { return Boolean(question.forgotten) || Boolean(question.answer && question.answer.trim()); }
+		function answerCount() { return state.session ? state.session.questions.filter(settled).length : 0; }
+		function promptText(question) { return isKana(question) ? question.vocabulary.kana + ' → 中文' : question.vocabulary.chinese + ' → 日语'; }
+		function directionText(question) { return isKana(question) ? '假名 → 中文' : '中文 → 日语'; }
+		function referenceText(question) {
+			if (!isKana(question)) return question.vocabulary.japanese + '（' + question.vocabulary.kana + '）';
+			const accepted = question.accepted && question.accepted.length ? question.accepted : [question.vocabulary];
+			return accepted.map((item) => item.chinese + '（' + item.japanese + '）').join('；');
+		}
 		function setupPanel() {
 			return '<section class="section"><p class="muted">' + (state.vocabularyCount ? '词库已载入 ' + state.vocabularyCount + ' 条' : '请先选择有效的 .xlsx 词库') + '</p>' +
 				(state.vocabularyCount ? '<label for="question-count">题目数量</label><select id="question-count"><option value="5">5 题</option><option value="10">10 题</option><option value="20">20 题</option><option value="custom">自定义</option></select><input id="custom-count" class="hidden" type="number" min="1" max="' + state.vocabularyCount + '" value="5" aria-label="自定义题目数量"><button id="start-session" style="margin-top:10px;width:100%">开始练习</button>' : '') + '</section>';
@@ -75,20 +84,20 @@ export function buildWebviewHtml(cspSource: string, nonce: string): string {
 			const question = session.questions[state.currentIndex];
 			if (!question) return '';
 			const total = session.questions.length;
-			const prompt = question.direction === 'zh-to-ja' ? question.vocabulary.chinese + ' → 日语' : question.vocabulary.japanese + ' → 中文';
 			let input = '';
 			if (question.direction === 'zh-to-ja') {
 				input = '<p class="muted">在画板上手写日语</p><canvas id="canvas" width="900" height="240" aria-label="日语手写画板"></canvas>' +
 					'<div class="row"><button class="secondary" id="clear-canvas">清空画板</button><button id="recognize-answer" ' + (state.busy ? 'disabled' : '') + '>识别并提交</button></div>' +
-					'<label for="japanese-answer">日语答案（可修改）</label><input id="japanese-answer" value="' + esc(question.answer) + '" autocomplete="off" placeholder="识别后可修改，也可直接输入">' +
-					'<button id="save-japanese-answer" style="margin-top:8px;width:100%" ' + (state.busy ? 'disabled' : '') + '>保存日语答案</button>';
+					'<label for="japanese-answer">日语答案（可修改）</label><input id="japanese-answer" value="' + esc(question.forgotten ? '' : question.answer) + '" autocomplete="off" placeholder="识别后可修改，也可直接输入">' +
+					'<div class="row" style="margin-top:8px"><button id="save-japanese-answer" ' + (state.busy ? 'disabled' : '') + '>保存日语答案</button><button class="secondary" id="forget-answer" ' + (state.busy ? 'disabled' : '') + '>忘了</button></div>';
 			} else {
-				input = '<label for="chinese-answer">中文含义</label><input id="chinese-answer" value="' + esc(question.answer) + '" autocomplete="off" placeholder="输入中文答案">' +
-					'<button id="save-answer" style="margin-top:8px;width:100%">保存本题</button>';
+				input = '<p class="muted">这个假名可能对应多个单词，答对其中一个即可。</p><label for="chinese-answer">中文含义</label><input id="chinese-answer" value="' + esc(question.forgotten ? '' : question.answer) + '" autocomplete="off" placeholder="输入中文答案">' +
+					'<div class="row" style="margin-top:8px"><button id="save-answer">保存本题</button><button class="secondary" id="forget-answer">忘了</button></div>';
 			}
-			return '<section class="section"><div class="row"><span>第 ' + (state.currentIndex + 1) + ' / ' + total + ' 题</span><span class="muted" style="text-align:right">' + (question.direction === 'zh-to-ja' ? '中文 → 日语' : '日语 → 中文') + '</span></div>' +
-				'<h2>' + esc(prompt) + '</h2>' + input + '<div class="status" id="ocr-status">' + (state.busy || '') + '</div>' +
-				(question.answer ? '<p class="success">本题已保存</p>' : '<p class="muted">已完成 ' + answerCount() + ' / ' + total + ' 题</p>') +
+			const savedNote = question.forgotten ? '<p class="warning">本题已标记为忘了</p>' : (question.answer ? '<p class="success">本题已保存</p>' : '<p class="muted">已完成 ' + answerCount() + ' / ' + total + ' 题</p>');
+			return '<section class="section"><div class="row"><span>第 ' + (state.currentIndex + 1) + ' / ' + total + ' 题</span><span class="muted" style="text-align:right">' + directionText(question) + '</span></div>' +
+				'<h2>' + esc(promptText(question)) + '</h2>' + input + '<div class="status" id="ocr-status">' + (state.busy || '') + '</div>' +
+				savedNote +
 				'<div class="row wrap" style="margin-top:12px"><button class="secondary" id="previous-question" ' + (state.currentIndex === 0 ? 'disabled' : '') + '>上一题</button><button class="secondary" id="next-question" ' + (state.currentIndex >= total - 1 ? 'disabled' : '') + '>下一题</button></div></section>';
 		}
 		function gradingPanel() {
@@ -104,10 +113,11 @@ export function buildWebviewHtml(cspSource: string, nonce: string): string {
 			const summary = '<section class="section"><h3>本次练习：' + state.session.questions.length + ' 题</h3><p><span class="success">正确 ' + count.correct + '</span>　<span class="warning">部分正确 ' + count.partial + '</span>　<span style="color:var(--vscode-testing-iconFailed)">错误 ' + count.incorrect + '</span></p><button id="new-session" class="secondary">再练一组</button></section>';
 			const items = state.session.questions.map((question, index) => {
 				const grade = byId.get(question.id);
-				const answerKey = question.direction === 'zh-to-ja' ? question.vocabulary.japanese + '（' + question.vocabulary.kana + '）' : question.vocabulary.chinese;
+				if (!grade) return '';
 				const verdict = grade.result === 1 ? '正确' : grade.result === 2 ? '部分正确' : '错误';
 				const className = grade.result === 1 ? 'correct' : grade.result === 2 ? 'partial' : 'incorrect';
-				return '<article class="result-item ' + className + '"><p class="muted">第 ' + (index + 1) + ' 题 · ' + (question.direction === 'zh-to-ja' ? '中文 → 日语' : '日语 → 中文') + '</p><p><strong>题目：</strong>' + esc(question.direction === 'zh-to-ja' ? question.vocabulary.chinese + ' → 日语' : question.vocabulary.japanese + ' → 中文') + '</p><p><strong>你的答案：</strong>' + esc(question.answer) + '</p><p><strong>参考答案：</strong>' + esc(answerKey) + '</p><p class="verdict">' + verdict + '</p><p><strong>AI 说明：</strong>' + esc(grade.reason) + '</p></article>';
+				const userAnswer = question.forgotten ? '忘了' : question.answer;
+				return '<article class="result-item ' + className + '"><p class="muted">第 ' + (index + 1) + ' 题 · ' + directionText(question) + '</p><p><strong>题目：</strong>' + esc(promptText(question)) + '</p><p><strong>你的答案：</strong>' + esc(userAnswer) + '</p><p><strong>参考答案：</strong>' + esc(referenceText(question)) + '</p><p class="verdict">' + verdict + '</p><p><strong>' + (question.forgotten ? '说明' : 'AI 说明') + '：</strong>' + esc(grade.reason) + '</p></article>';
 			}).join('');
 			return summary + '<section class="section"><h3>逐题结果</h3>' + items + '</section>';
 		}
@@ -160,6 +170,8 @@ export function buildWebviewHtml(cspSource: string, nonce: string): string {
 			if (saveAnswer) saveAnswer.addEventListener('click', () => send('saveAnswer', { questionId: question.id, answer: document.getElementById('chinese-answer').value }));
 			const saveJapaneseAnswer = document.getElementById('save-japanese-answer');
 			if (saveJapaneseAnswer) saveJapaneseAnswer.addEventListener('click', () => send('saveJapaneseAnswer', { questionId: question.id, answer: document.getElementById('japanese-answer').value }));
+			const forgetAnswer = document.getElementById('forget-answer');
+			if (forgetAnswer) forgetAnswer.addEventListener('click', () => send('forget', { questionId: question.id }));
 			const previous = document.getElementById('previous-question');
 			if (previous) previous.addEventListener('click', () => send('setQuestion', { index: state.currentIndex - 1 }));
 			const next = document.getElementById('next-question');

@@ -4,6 +4,11 @@ All notable changes to the "kotobatrainer" extension will be documented in this 
 
 Check [Keep a Changelog](http://keepachangelog.com/) for recommendations on how to structure this file.
 
+## [0.0.3]
+
+- Add a “忘了” button that skips the current word and moves to the next question.
+- Ask for Chinese from kana instead of kanji, and accept any vocabulary entry that shares that reading.
+
 ## [0.0.2]
 
 - Switch handwriting recognition from local OpenVINO to OCR.space Engine 1.

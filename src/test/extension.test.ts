@@ -4,8 +4,8 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import ExcelJS from 'exceljs';
 import { PNG } from 'pngjs';
-import { createPracticeSession } from '../domain';
-import { buildGradingPrompt, parseGradeResponse } from '../grading';
+import { createPracticeSession, type PracticeSession } from '../domain';
+import { buildGradingPrompt, finalizeGrades, parseGradeResponse } from '../grading';
 import { JapaneseHandwritingRecognizer } from '../handwriting';
 import { parseVocabularyWorkbook } from '../workbook';
 
@@ -71,7 +71,7 @@ suite('KotobaTrainer domain', () => {
 		assert.strictEqual(session.questions.length, 3);
 		assert.strictEqual(new Set(session.questions.map((question) => question.id)).size, 3);
 		assert.strictEqual(new Set(session.questions.map((question) => question.vocabulary.id)).size, 3);
-		assert.deepStrictEqual(session.questions.map((question) => question.direction), ['zh-to-ja', 'ja-to-zh', 'zh-to-ja']);
+		assert.deepStrictEqual(session.questions.map((question) => question.direction), ['zh-to-ja', 'kana-to-zh', 'zh-to-ja']);
 		assert.strictEqual(session.createdAt, '2026-09-30T00:00:00.000Z');
 	});
 
@@ -89,7 +89,60 @@ suite('KotobaTrainer domain', () => {
 		assert.match(prompt, /接受合理的日语同义词/);
 		assert.match(prompt, /「せんせい」对应参考「先生」时应判为正确/);
 		assert.match(prompt, /「トイレ」对应“厕所”也应判为正确/);
+		assert.match(prompt, /假名 → 中文/);
 		assert.match(prompt, /风衣/);
+	});
+
+	test('accepts any vocabulary entry that shares the prompted kana', () => {
+		const entries = [
+			{ id: 'hashi-bridge', japanese: '橋', kana: 'はし', chinese: '桥' },
+			{ id: 'hashi-chopsticks', japanese: '箸', kana: 'ハシ', chinese: '筷子' },
+		];
+		let nextId = 0;
+		const session = createPracticeSession(entries, 2, () => 0.99, () => `id-${nextId++}`);
+		const kanaQuestion = session.questions[1];
+		assert.strictEqual(kanaQuestion.direction, 'kana-to-zh');
+		assert.deepStrictEqual(kanaQuestion.accepted?.map((entry) => entry.japanese), ['橋', '箸']);
+		kanaQuestion.answer = '筷子';
+		const prompt = buildGradingPrompt(session);
+		assert.match(prompt, /はし → 中文|ハシ → 中文/);
+		assert.match(prompt, /筷子/);
+		assert.match(prompt, /箸/);
+		assert.doesNotMatch(prompt, /橋 → 中文/);
+		const graded = finalizeGrades(session, [{ id: kanaQuestion.id, result: 0, reason: '与桥不符。' }, { id: session.questions[0].id, result: 1, reason: '正确。' }]);
+		assert.strictEqual(graded.find((result) => result.id === kanaQuestion.id)?.result, 1);
+		assert.match(graded.find((result) => result.id === kanaQuestion.id)?.reason ?? '', /箸/);
+	});
+
+	test('marks a forgotten question wrong and leaves it out of the grading prompt', () => {
+		const session: PracticeSession = {
+			id: 'session-forgot',
+			createdAt: '2026-12-15T00:00:00.000Z',
+			questions: [
+				{
+					id: 'kept',
+					direction: 'zh-to-ja',
+					vocabulary: vocabulary[0],
+					answer: 'せんせい',
+					answeredAt: '2026-12-15T00:00:00.000Z',
+				},
+				{
+					id: 'forgot',
+					direction: 'kana-to-zh',
+					vocabulary: vocabulary[1],
+					accepted: [vocabulary[1]],
+					answer: '',
+					answeredAt: '2026-12-15T00:00:01.000Z',
+					forgotten: true,
+				},
+			],
+		};
+		const prompt = buildGradingPrompt(session);
+		assert.match(prompt, /"id": "kept"/);
+		assert.doesNotMatch(prompt, /"id": "forgot"/);
+		const graded = finalizeGrades(session, [{ id: 'kept', result: 1, reason: '写法正确。' }]);
+		assert.deepStrictEqual(graded.map((result) => result.result), [1, 0]);
+		assert.strictEqual(graded[1].reason, '忘了');
 	});
 
 	test('parses fenced grading JSON and maps results by unique question id', () => {

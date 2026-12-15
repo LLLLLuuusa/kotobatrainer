@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
 
-export type QuestionDirection = 'zh-to-ja' | 'ja-to-zh';
+export type QuestionDirection = 'zh-to-ja' | 'kana-to-zh' | 'ja-to-zh';
 
 export interface VocabularyEntry {
 	id: string;
@@ -13,8 +13,10 @@ export interface PracticeQuestion {
 	id: string;
 	direction: QuestionDirection;
 	vocabulary: VocabularyEntry;
+	accepted?: VocabularyEntry[];
 	answer: string;
 	answeredAt: string;
+	forgotten?: boolean;
 	handwritingImage?: string;
 	handwritingConfidence?: number;
 }
@@ -42,6 +44,37 @@ export interface PracticeRecord {
 	reason: string;
 }
 
+export function isKanaDirection(direction: QuestionDirection): boolean {
+	return direction === 'kana-to-zh' || direction === 'ja-to-zh';
+}
+
+export function normalizeKana(value: string): string {
+	return value.normalize('NFKC').trim().replace(/[\s・･]+/g, '').replace(
+		/[\u30a1-\u30f6]/g,
+		(char) => String.fromCharCode(char.charCodeAt(0) - 0x60),
+	);
+}
+
+export function entriesSharingKana(entries: VocabularyEntry[], kana: string): VocabularyEntry[] {
+	const key = normalizeKana(kana);
+	const seen = new Set<string>();
+	return entries.filter((entry) => {
+		if (normalizeKana(entry.kana) !== key) {
+			return false;
+		}
+		const identity = `${entry.japanese}\0${entry.chinese}`;
+		if (seen.has(identity)) {
+			return false;
+		}
+		seen.add(identity);
+		return true;
+	});
+}
+
+export function isQuestionSettled(question: PracticeQuestion): boolean {
+	return Boolean(question.forgotten) || Boolean(question.answer.trim());
+}
+
 export function createPracticeSession(
 	entries: VocabularyEntry[],
 	questionCount: number,
@@ -67,13 +100,19 @@ export function createPracticeSession(
 	return {
 		id: sessionId,
 		createdAt,
-		questions: shuffled.slice(0, questionCount).map((vocabulary, index) => ({
-			id: createId(),
-			direction: index % 2 === 0 ? 'zh-to-ja' : 'ja-to-zh',
-			vocabulary,
-			answer: '',
-			answeredAt: '',
-		})),
+		questions: shuffled.slice(0, questionCount).map((vocabulary, index) => {
+			const direction: QuestionDirection = index % 2 === 0 ? 'zh-to-ja' : 'kana-to-zh';
+			return {
+				id: createId(),
+				direction,
+				vocabulary,
+				...(direction === 'kana-to-zh'
+					? { accepted: entriesSharingKana(entries, vocabulary.kana) }
+					: {}),
+				answer: '',
+				answeredAt: '',
+			};
+		}),
 	};
 }
 
