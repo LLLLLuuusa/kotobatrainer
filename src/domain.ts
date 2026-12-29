@@ -13,6 +13,7 @@ export interface PracticeQuestion {
 	id: string;
 	direction: QuestionDirection;
 	vocabulary: VocabularyEntry;
+	wordId?: string;
 	accepted?: VocabularyEntry[];
 	answer: string;
 	answeredAt: string;
@@ -39,6 +40,7 @@ export interface PracticeRecord {
 	createdAt: string;
 	direction: QuestionDirection;
 	vocabulary: VocabularyEntry;
+	wordId?: string;
 	answer: string;
 	result: 0 | 1 | 2;
 	reason: string;
@@ -71,7 +73,7 @@ export function entriesSharingKana(entries: VocabularyEntry[], kana: string): Vo
 	});
 }
 
-export type PracticeRangeMode = 'all' | 'range' | 'latest';
+export type PracticeRangeMode = 'all' | 'range' | 'latest' | 'weighted';
 
 export interface PracticeRange {
 	mode: PracticeRangeMode;
@@ -84,7 +86,7 @@ export const DEFAULT_PRACTICE_RANGE: PracticeRange = { mode: 'all', start: 1, en
 
 export function normalizePracticeRange(value: unknown): PracticeRange {
 	const source = (value && typeof value === 'object' ? value : {}) as Partial<Record<keyof PracticeRange, unknown>>;
-	const mode: PracticeRangeMode = source.mode === 'range' || source.mode === 'latest' ? source.mode : 'all';
+	const mode: PracticeRangeMode = source.mode === 'range' || source.mode === 'latest' || source.mode === 'weighted' ? source.mode : 'all';
 	const integer = (input: unknown, fallback: number) => {
 		const parsed = Math.floor(Number(input));
 		return Number.isFinite(parsed) && parsed >= 1 ? parsed : fallback;
@@ -117,12 +119,18 @@ export function isQuestionSettled(question: PracticeQuestion): boolean {
 	return Boolean(question.forgotten) || Boolean(question.answer.trim());
 }
 
+export interface DrawnQuestion {
+	vocabulary: VocabularyEntry;
+	direction: QuestionDirection;
+}
+
 export function createPracticeSession(
 	entries: VocabularyEntry[],
 	questionCount: number,
 	random: () => number = Math.random,
 	createId: () => string = randomUUID,
 	now: () => Date = () => new Date(),
+	draw?: () => DrawnQuestion[],
 ): PracticeSession {
 	if (!Number.isInteger(questionCount) || questionCount < 1) {
 		throw new Error('题目数量必须是正整数。');
@@ -131,10 +139,19 @@ export function createPracticeSession(
 		throw new Error(`词库只有 ${entries.length} 条词汇，无法生成 ${questionCount} 题。`);
 	}
 
-	const shuffled = [...entries];
-	for (let index = shuffled.length - 1; index > 0; index--) {
-		const swapIndex = Math.floor(random() * (index + 1));
-		[shuffled[index], shuffled[swapIndex]] = [shuffled[swapIndex], shuffled[index]];
+	let drawn: DrawnQuestion[];
+	if (draw) {
+		drawn = draw();
+	} else {
+		const shuffled = [...entries];
+		for (let index = shuffled.length - 1; index > 0; index--) {
+			const swapIndex = Math.floor(random() * (index + 1));
+			[shuffled[index], shuffled[swapIndex]] = [shuffled[swapIndex], shuffled[index]];
+		}
+		drawn = shuffled.slice(0, questionCount).map((vocabulary, index) => ({
+			vocabulary,
+			direction: index % 2 === 0 ? 'zh-to-ja' : 'kana-to-zh',
+		}));
 	}
 
 	const sessionId = createId();
@@ -142,8 +159,7 @@ export function createPracticeSession(
 	return {
 		id: sessionId,
 		createdAt,
-		questions: shuffled.slice(0, questionCount).map((vocabulary, index) => {
-			const direction: QuestionDirection = index % 2 === 0 ? 'zh-to-ja' : 'kana-to-zh';
+		questions: drawn.map(({ vocabulary, direction }) => {
 			return {
 				id: createId(),
 				direction,

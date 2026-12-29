@@ -113,8 +113,8 @@ export function buildWebviewHtml(cspSource: string, nonce: string): string {
 				? '<p class="error">' + esc(info.error) + '</p>'
 				: '<p class="muted">出题范围：第 ' + info.first + '–' + info.last + ' 个，共 ' + info.size + ' 个单词（' + esc(info.firstWord) + ' … ' + esc(info.lastWord) + '）</p>';
 			return '<details id="advanced-settings"' + (open ? ' open' : '') + ' style="margin-top:10px"><summary>高级设置：出题范围</summary>' +
-				'<label for="range-mode">范围方式</label><select id="range-mode">' + option('all', '全部单词') + option('latest', '最近新增的 N 个') + option('range', '按序号区间') + '</select>' +
-				fields + summary + '<p class="muted">序号即单词在词库中的顺序（表头下第一行为 1）。</p></details>';
+				'<label for="range-mode">范围方式</label><select id="range-mode">' + option('all', '全部单词') + option('latest', '最近新增的 N 个') + option('range', '按序号区间') + option('weighted', '按权重出题') + '</select>' +
+				fields + summary + (range.mode === 'weighted' ? '' : '<p class="muted">序号即单词在词库中的顺序（表头下第一行为 1）。</p>') + '</details>';
 		}
 		function setupPanel() {
 			if (!state.vocabularyCount) return '<section class="section"><p class="muted">请先选择有效的 .xlsx 词库</p></section>';

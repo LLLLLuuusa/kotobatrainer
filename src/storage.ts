@@ -1,7 +1,8 @@
 import { mkdir, readFile, rename, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import * as vscode from 'vscode';
-import { DEFAULT_PRACTICE_RANGE, normalizePracticeRange, type GradeResult, type PracticeRange, type PracticeRecord, type PracticeSession } from './domain';
+import { DEFAULT_PRACTICE_RANGE, normalizePracticeRange, type GradeResult, type PracticeRange, type PracticeRecord, type PracticeSession, type VocabularyEntry } from './domain';
+import { isWeightStore, syncWeights, type WeightStore } from './weights';
 
 export interface TrainerConfiguration {
 	vocabularyUri: string;
@@ -63,11 +64,36 @@ export class TrainerStorage {
 	readonly configurationPath: string;
 	private readonly progressPath: string;
 	private readonly recordsPath: string;
+	private readonly weightsPath: string;
+	private weightsQueue: Promise<unknown> = Promise.resolve();
 
 	constructor(private readonly storageUri: vscode.Uri) {
 		this.configurationPath = path.join(storageUri.fsPath, 'config.json');
 		this.progressPath = path.join(storageUri.fsPath, 'progress.json');
 		this.recordsPath = path.join(storageUri.fsPath, 'history.json');
+		this.weightsPath = path.join(storageUri.fsPath, 'weights.json');
+	}
+
+	/** Reloads weights from disk, since several windows share the same storage. */
+	syncWeights(entries: VocabularyEntry[]): Promise<WeightStore> {
+		const task = this.weightsQueue.then(async () => {
+			const stored = await readJson<unknown>(this.weightsPath);
+			if (stored !== undefined && !isWeightStore(stored)) {
+				throw new Error(`无法识别权重文件：${this.weightsPath}`);
+			}
+			if (!stored && entries.length === 0) {
+				throw new Error('请先选择有效词库。');
+			}
+			const before = stored ? JSON.stringify(stored) : '';
+			const history = await readJson<PracticeRecord[]>(this.recordsPath) ?? [];
+			const store = syncWeights(stored, entries, history);
+			if (JSON.stringify(store) !== before) {
+				await this.writeJson(this.weightsPath, store);
+			}
+			return store;
+		});
+		this.weightsQueue = task.catch(() => undefined);
+		return task;
 	}
 
 	async initialize(): Promise<void> {

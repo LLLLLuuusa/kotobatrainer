@@ -49,6 +49,7 @@ The global storage files are:
 - `config.json`: selected workbook and Agent configuration
 - `progress.json`: the active practice session and answers
 - `history.json`: completed question records and grading reasons
+- `weights.json`: per-word, per-direction weights used by weighted practice
 - `logs/handwriting-diagnostics.jsonl`: OCR diagnostics
 
 ## Development

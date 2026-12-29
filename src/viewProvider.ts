@@ -5,6 +5,7 @@ import { answeredQuestions, buildGradingPrompt, finalizeGrades, parseGradeRespon
 import { handwritingConfidenceThreshold, JapaneseHandwritingRecognizer } from './handwriting';
 import { findDefaultVocabulary, TrainerStorage, type PersistedProgress, type TrainerConfiguration } from './storage';
 import { buildWebviewHtml } from './webview';
+import { drawWeightedQuestions, findTrackedWord, type WeightStore } from './weights';
 import { parseVocabularyWorkbook } from './workbook';
 
 interface ViewMessage {
@@ -127,6 +128,7 @@ export class TrainerViewProvider implements vscode.WebviewViewProvider {
 		this.entries = entries;
 		this.configuration = { ...this.configuration, vocabularyUri: selection[0].fsPath };
 		await this.storage.saveConfiguration(this.configuration);
+		await this.trySyncWeights();
 		this.error = '';
 		this.notice = `已载入 ${entries.length} 条词汇。`;
 		this.postState();
@@ -194,6 +196,42 @@ export class TrainerViewProvider implements vscode.WebviewViewProvider {
 			this.entries = [];
 			this.error = error instanceof Error ? error.message : String(error);
 		}
+		await this.trySyncWeights();
+	}
+
+	/** Picks up workbook edits made while the extension was running. */
+	private async refreshVocabulary(): Promise<void> {
+		if (!this.configuration.vocabularyUri || this.entries.length === 0) {
+			return;
+		}
+		try {
+			this.entries = await this.readVocabulary(vscode.Uri.file(this.configuration.vocabularyUri));
+		} catch {
+			// Keep the last valid vocabulary while the workbook is being edited.
+		}
+	}
+
+	private async syncWeights(): Promise<WeightStore> {
+		const store = await this.storage.syncWeights(this.entries);
+		if (this.session && !this.grades) {
+			const lookup = findTrackedWord(store);
+			for (const question of this.session.questions) {
+				const word = lookup(question.vocabulary, question.wordId);
+				if (word) {
+					question.wordId = word.id;
+				}
+			}
+		}
+		return store;
+	}
+
+	/** Weight tracking must not block practice in the other modes. */
+	private async trySyncWeights(): Promise<void> {
+		try {
+			await this.syncWeights();
+		} catch (error) {
+			console.error('KotobaTrainer could not update weights', error);
+		}
 	}
 
 	private async readVocabulary(uri: vscode.Uri): Promise<VocabularyEntry[]> {
@@ -225,16 +263,21 @@ export class TrainerViewProvider implements vscode.WebviewViewProvider {
 		if (this.entries.length === 0) {
 			throw new Error('请先选择有效词库。');
 		}
+		await this.refreshVocabulary();
 		const practiceRange = normalizePracticeRange({ ...this.configuration.practiceRange, ...range });
 		const pool = selectPracticeEntries(this.entries, practiceRange);
 		if (!Number.isInteger(questionCount) || questionCount < 1 || questionCount > pool.length) {
 			throw new Error(`题目数量必须介于 1 和 ${pool.length} 之间（当前出题范围共 ${pool.length} 个单词）。`);
 		}
+		const weights = practiceRange.mode === 'weighted' ? await this.syncWeights() : undefined;
 		this.configuration = { ...this.configuration, practiceRange };
 		await this.storage.saveConfiguration(this.configuration);
-		this.session = createPracticeSession(pool, questionCount);
+		this.session = weights
+			? createPracticeSession(pool, questionCount, undefined, undefined, undefined, () => drawWeightedQuestions(pool, questionCount, weights))
+			: createPracticeSession(pool, questionCount);
 		this.attachAccepted(this.session);
 		this.grades = null;
+		await this.trySyncWeights();
 		this.currentIndex = 0;
 		this.error = '';
 		this.notice = '';
@@ -404,6 +447,9 @@ export class TrainerViewProvider implements vscode.WebviewViewProvider {
 		if (!this.session) {
 			throw new Error('当前没有练习会话。');
 		}
+		if (this.session.questions.some((question) => !question.wordId)) {
+			await this.trySyncWeights();
+		}
 		this.grades = results;
 		const gradeById = new Map(results.map((result) => [result.id, result]));
 		const records: PracticeRecord[] = this.session.questions.map((question) => {
@@ -417,12 +463,15 @@ export class TrainerViewProvider implements vscode.WebviewViewProvider {
 				createdAt: question.answeredAt,
 				direction: question.direction,
 				vocabulary: question.vocabulary,
+				...(question.wordId ? { wordId: question.wordId } : {}),
 				answer: question.forgotten ? '跳过' : question.answer,
 				result: grade.result,
 				reason: grade.reason,
 			};
 		});
 		await this.storage.appendRecords(records);
+		await this.refreshVocabulary();
+		await this.trySyncWeights();
 		await this.saveProgress();
 	}
 
@@ -432,6 +481,8 @@ export class TrainerViewProvider implements vscode.WebviewViewProvider {
 		this.currentIndex = 0;
 		this.error = '';
 		this.notice = '';
+		await this.refreshVocabulary();
+		await this.trySyncWeights();
 		await this.saveProgress();
 		this.postState();
 	}

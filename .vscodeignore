@@ -12,6 +12,7 @@ vsc-extension-quickstart.md
 config.json
 progress.json
 history.json
+weights.json
 handwriting-diagnostics.jsonl
 .env
 .env.*
