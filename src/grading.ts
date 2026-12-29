@@ -41,7 +41,7 @@ export function finalizeGrades(session: PracticeSession, answeredResults: GradeR
 	const byId = new Map(answeredResults.map((result) => [result.id, result]));
 	return session.questions.map((question) => {
 		if (question.forgotten) {
-			return { id: question.id, result: 0, reason: '忘了' };
+			return { id: question.id, result: 0, reason: '跳过' };
 		}
 		const grade = byId.get(question.id);
 		if (!grade) {

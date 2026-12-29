@@ -1,7 +1,7 @@
 import { mkdir, readFile, rename, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import * as vscode from 'vscode';
-import type { GradeResult, PracticeRecord, PracticeSession } from './domain';
+import { DEFAULT_PRACTICE_RANGE, normalizePracticeRange, type GradeResult, type PracticeRange, type PracticeRecord, type PracticeSession } from './domain';
 
 export interface TrainerConfiguration {
 	vocabularyUri: string;
@@ -9,6 +9,7 @@ export interface TrainerConfiguration {
 	baseUrl: string;
 	model: string;
 	apiKey: string;
+	practiceRange: PracticeRange;
 }
 
 export interface PersistedProgress {
@@ -23,6 +24,7 @@ const DEFAULT_CONFIGURATION: TrainerConfiguration = {
 	baseUrl: '',
 	model: '',
 	apiKey: '',
+	practiceRange: DEFAULT_PRACTICE_RANGE,
 };
 
 async function readJson<T>(filePath: string): Promise<T | undefined> {
@@ -74,7 +76,12 @@ export class TrainerStorage {
 
 	async loadConfiguration(defaultVocabulary: string): Promise<TrainerConfiguration> {
 		const stored = await readJson<Partial<TrainerConfiguration>>(this.configurationPath);
-		return { ...DEFAULT_CONFIGURATION, ...stored, vocabularyUri: stored?.vocabularyUri || defaultVocabulary };
+		return {
+			...DEFAULT_CONFIGURATION,
+			...stored,
+			vocabularyUri: stored?.vocabularyUri || defaultVocabulary,
+			practiceRange: normalizePracticeRange(stored?.practiceRange),
+		};
 	}
 
 	async saveConfiguration(configuration: TrainerConfiguration): Promise<void> {

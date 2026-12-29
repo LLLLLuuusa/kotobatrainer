@@ -1,6 +1,6 @@
 import { randomBytes } from 'node:crypto';
 import * as vscode from 'vscode';
-import { createPracticeSession, entriesSharingKana, isKanaDirection, isQuestionSettled, type GradeResult, type PracticeRecord, type PracticeSession, type VocabularyEntry } from './domain';
+import { createPracticeSession, DEFAULT_PRACTICE_RANGE, entriesSharingKana, isKanaDirection, isQuestionSettled, normalizePracticeRange, selectPracticeEntries, type GradeResult, type PracticeRange, type PracticeRecord, type PracticeSession, type VocabularyEntry } from './domain';
 import { answeredQuestions, buildGradingPrompt, finalizeGrades, parseGradeResponse, requestAiGrading } from './grading';
 import { handwritingConfidenceThreshold, JapaneseHandwritingRecognizer } from './handwriting';
 import { findDefaultVocabulary, TrainerStorage, type PersistedProgress, type TrainerConfiguration } from './storage';
@@ -16,11 +16,12 @@ interface ViewMessage {
 	image?: string;
 	response?: string;
 	config?: Partial<TrainerConfiguration>;
+	range?: Partial<PracticeRange>;
 }
 
 export class TrainerViewProvider implements vscode.WebviewViewProvider {
 	private view?: vscode.WebviewView;
-	private configuration: TrainerConfiguration = { vocabularyUri: '', agentName: '', baseUrl: '', model: '', apiKey: '' };
+	private configuration: TrainerConfiguration = { vocabularyUri: '', agentName: '', baseUrl: '', model: '', apiKey: '', practiceRange: DEFAULT_PRACTICE_RANGE };
 	private entries: VocabularyEntry[] = [];
 	private session: PracticeSession | null = null;
 	private grades: GradeResult[] | null = null;
@@ -146,7 +147,10 @@ export class TrainerViewProvider implements vscode.WebviewViewProvider {
 				await this.saveConfiguration(message.config ?? {});
 				break;
 			case 'startSession':
-				await this.startSession(message.count ?? 0);
+				await this.startSession(message.count ?? 0, message.range);
+				break;
+			case 'saveRange':
+				await this.savePracticeRange(message.range);
 				break;
 			case 'setQuestion':
 				await this.setQuestion(message.index ?? 0);
@@ -211,14 +215,24 @@ export class TrainerViewProvider implements vscode.WebviewViewProvider {
 		this.postState();
 	}
 
-	private async startSession(questionCount: number): Promise<void> {
+	private async savePracticeRange(range: Partial<PracticeRange> | undefined): Promise<void> {
+		this.configuration = { ...this.configuration, practiceRange: normalizePracticeRange({ ...this.configuration.practiceRange, ...range }) };
+		await this.storage.saveConfiguration(this.configuration);
+		this.postState();
+	}
+
+	private async startSession(questionCount: number, range: Partial<PracticeRange> | undefined): Promise<void> {
 		if (this.entries.length === 0) {
 			throw new Error('请先选择有效词库。');
 		}
-		if (!Number.isInteger(questionCount) || questionCount < 1 || questionCount > this.entries.length) {
-			throw new Error(`题目数量必须介于 1 和 ${this.entries.length} 之间。`);
+		const practiceRange = normalizePracticeRange({ ...this.configuration.practiceRange, ...range });
+		const pool = selectPracticeEntries(this.entries, practiceRange);
+		if (!Number.isInteger(questionCount) || questionCount < 1 || questionCount > pool.length) {
+			throw new Error(`题目数量必须介于 1 和 ${pool.length} 之间（当前出题范围共 ${pool.length} 个单词）。`);
 		}
-		this.session = createPracticeSession(this.entries, questionCount);
+		this.configuration = { ...this.configuration, practiceRange };
+		await this.storage.saveConfiguration(this.configuration);
+		this.session = createPracticeSession(pool, questionCount);
 		this.attachAccepted(this.session);
 		this.grades = null;
 		this.currentIndex = 0;
@@ -327,8 +341,8 @@ export class TrainerViewProvider implements vscode.WebviewViewProvider {
 		}
 		this.error = '';
 		this.notice = index >= 0 && index < this.session.questions.length - 1
-			? '已标记为忘了，跳到下一题。'
-			: '已标记为忘了。';
+			? '已跳过，进入下一题。'
+			: '已跳过本题。';
 		await this.saveProgress();
 		this.postState();
 	}
@@ -337,7 +351,7 @@ export class TrainerViewProvider implements vscode.WebviewViewProvider {
 		const session = this.prepareSession(this.requireAnsweredSession());
 		const answered = answeredQuestions(session);
 		if (answered.questions.length === 0) {
-			throw new Error('本次题目都选择了忘了，直接阅卷即可。');
+			throw new Error('本次题目都已跳过，直接阅卷即可。');
 		}
 		await vscode.env.clipboard.writeText(buildGradingPrompt(answered));
 		this.error = '';
@@ -403,7 +417,7 @@ export class TrainerViewProvider implements vscode.WebviewViewProvider {
 				createdAt: question.answeredAt,
 				direction: question.direction,
 				vocabulary: question.vocabulary,
-				answer: question.forgotten ? '忘了' : question.answer,
+				answer: question.forgotten ? '跳过' : question.answer,
 				result: grade.result,
 				reason: grade.reason,
 			};
@@ -488,6 +502,7 @@ export class TrainerViewProvider implements vscode.WebviewViewProvider {
 				config: this.configuration,
 				configPath: this.storage.configurationPath,
 				vocabularyCount: this.entries.length,
+				vocabularyWords: this.entries.map((entry) => entry.japanese),
 				session: this.session,
 				grades: this.grades,
 				currentIndex: this.currentIndex,

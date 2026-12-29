@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import ExcelJS from 'exceljs';
 import { PNG } from 'pngjs';
-import { createPracticeSession, type PracticeSession } from '../domain';
+import { createPracticeSession, normalizePracticeRange, selectPracticeEntries, type PracticeSession } from '../domain';
 import { buildGradingPrompt, finalizeGrades, parseGradeResponse } from '../grading';
 import { JapaneseHandwritingRecognizer } from '../handwriting';
 import { parseVocabularyWorkbook } from '../workbook';
@@ -75,6 +75,18 @@ suite('KotobaTrainer domain', () => {
 		assert.strictEqual(session.createdAt, '2026-09-30T00:00:00.000Z');
 	});
 
+	test('limits practice entries to the configured range', () => {
+		const words = Array.from({ length: 10 }, (_, index) => ({ id: `w${index + 1}`, japanese: `語${index + 1}`, kana: `ご${index + 1}`, chinese: `词${index + 1}` }));
+		const ids = (range: Parameters<typeof selectPracticeEntries>[1]) => selectPracticeEntries(words, range).map((entry) => entry.id);
+		assert.strictEqual(ids({ mode: 'all', start: 1, end: 1, latest: 1 }).length, 10);
+		assert.deepStrictEqual(ids({ mode: 'latest', start: 1, end: 1, latest: 3 }), ['w8', 'w9', 'w10']);
+		assert.deepStrictEqual(ids({ mode: 'range', start: 4, end: 6, latest: 1 }), ['w4', 'w5', 'w6']);
+		assert.deepStrictEqual(ids({ mode: 'range', start: 9, end: 50, latest: 1 }), ['w9', 'w10']);
+		assert.throws(() => ids({ mode: 'range', start: 6, end: 4, latest: 1 }), /起始序号不能大于结束序号/);
+		assert.throws(() => ids({ mode: 'range', start: 11, end: 12, latest: 1 }), /超出范围/);
+		assert.deepStrictEqual(normalizePracticeRange({ mode: 'bogus', start: -3, latest: '5' }), { mode: 'all', start: 1, end: 20, latest: 5 });
+	});
+
 	test('rejects question counts larger than the vocabulary', () => {
 		assert.throws(() => createPracticeSession(vocabulary, 4), /无法生成/);
 	});
@@ -142,7 +154,7 @@ suite('KotobaTrainer domain', () => {
 		assert.doesNotMatch(prompt, /"id": "forgot"/);
 		const graded = finalizeGrades(session, [{ id: 'kept', result: 1, reason: '写法正确。' }]);
 		assert.deepStrictEqual(graded.map((result) => result.result), [1, 0]);
-		assert.strictEqual(graded[1].reason, '忘了');
+		assert.strictEqual(graded[1].reason, '跳过');
 	});
 
 	test('parses fenced grading JSON and maps results by unique question id', () => {

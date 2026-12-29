@@ -71,6 +71,48 @@ export function entriesSharingKana(entries: VocabularyEntry[], kana: string): Vo
 	});
 }
 
+export type PracticeRangeMode = 'all' | 'range' | 'latest';
+
+export interface PracticeRange {
+	mode: PracticeRangeMode;
+	start: number;
+	end: number;
+	latest: number;
+}
+
+export const DEFAULT_PRACTICE_RANGE: PracticeRange = { mode: 'all', start: 1, end: 20, latest: 20 };
+
+export function normalizePracticeRange(value: unknown): PracticeRange {
+	const source = (value && typeof value === 'object' ? value : {}) as Partial<Record<keyof PracticeRange, unknown>>;
+	const mode: PracticeRangeMode = source.mode === 'range' || source.mode === 'latest' ? source.mode : 'all';
+	const integer = (input: unknown, fallback: number) => {
+		const parsed = Math.floor(Number(input));
+		return Number.isFinite(parsed) && parsed >= 1 ? parsed : fallback;
+	};
+	return {
+		mode,
+		start: integer(source.start, DEFAULT_PRACTICE_RANGE.start),
+		end: integer(source.end, DEFAULT_PRACTICE_RANGE.end),
+		latest: integer(source.latest, DEFAULT_PRACTICE_RANGE.latest),
+	};
+}
+
+export function selectPracticeEntries(entries: VocabularyEntry[], range: PracticeRange): VocabularyEntry[] {
+	if (range.mode === 'latest') {
+		return entries.slice(Math.max(0, entries.length - range.latest));
+	}
+	if (range.mode === 'range') {
+		if (range.start > range.end) {
+			throw new Error('出题范围的起始序号不能大于结束序号。');
+		}
+		if (range.start > entries.length) {
+			throw new Error(`词库只有 ${entries.length} 条词汇，起始序号超出范围。`);
+		}
+		return entries.slice(range.start - 1, Math.min(range.end, entries.length));
+	}
+	return entries;
+}
+
 export function isQuestionSettled(question: PracticeQuestion): boolean {
 	return Boolean(question.forgotten) || Boolean(question.answer.trim());
 }

@@ -62,6 +62,9 @@ export function buildWebviewHtml(cspSource: string, nonce: string): string {
 		const overlay = document.getElementById('overlay');
 		let state = { config: {}, vocabularyCount: 0, session: null, grades: null, currentIndex: 0, hidden: false, busy: '', error: '', notice: '' };
 		let manualResponse = '';
+		let countChoice = '5';
+		let customCount = 5;
+		let advancedOpen = null;
 		function esc(value) { return String(value ?? '').replace(/[&<>"']/g, (char) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[char]); }
 		function send(type, payload) { vscode.postMessage(Object.assign({ type: type }, payload || {})); }
 		function setHidden(value) { state.hidden = value; overlay.classList.toggle('visible', value); }
@@ -75,9 +78,71 @@ export function buildWebviewHtml(cspSource: string, nonce: string): string {
 			const accepted = question.accepted && question.accepted.length ? question.accepted : [question.vocabulary];
 			return accepted.map((item) => item.chinese + '（' + item.japanese + '）').join('；');
 		}
+		function practiceRange() {
+			const range = (state.config && state.config.practiceRange) || {};
+			return { mode: range.mode || 'all', start: range.start || 1, end: range.end || 20, latest: range.latest || 20 };
+		}
+		function rangeInfo() {
+			const total = state.vocabularyCount;
+			const range = practiceRange();
+			let first = 1;
+			let last = total;
+			if (range.mode === 'latest') {
+				first = Math.max(1, total - range.latest + 1);
+			} else if (range.mode === 'range') {
+				if (range.start > range.end) return { error: '起始序号不能大于结束序号。', size: 0 };
+				if (range.start > total) return { error: '起始序号超出词库范围（共 ' + total + ' 个）。', size: 0 };
+				first = range.start;
+				last = Math.min(range.end, total);
+			}
+			const words = state.vocabularyWords || [];
+			return { first: first, last: last, size: last - first + 1, firstWord: words[first - 1] || '', lastWord: words[last - 1] || '' };
+		}
+		function advancedPanel(info) {
+			const range = practiceRange();
+			const open = advancedOpen === null ? range.mode !== 'all' : advancedOpen;
+			const max = state.vocabularyCount;
+			const option = (value, label) => '<option value="' + value + '"' + (range.mode === value ? ' selected' : '') + '>' + label + '</option>';
+			let fields = '';
+			if (range.mode === 'latest') {
+				fields = '<label for="range-latest">最近新增的单词数（词库末尾）</label><input id="range-latest" type="number" min="1" max="' + max + '" value="' + range.latest + '">';
+			} else if (range.mode === 'range') {
+				fields = '<div class="row"><div><label for="range-start">起始序号</label><input id="range-start" type="number" min="1" max="' + max + '" value="' + range.start + '"></div><div><label for="range-end">结束序号</label><input id="range-end" type="number" min="1" max="' + max + '" value="' + range.end + '"></div></div>';
+			}
+			const summary = info.error
+				? '<p class="error">' + esc(info.error) + '</p>'
+				: '<p class="muted">出题范围：第 ' + info.first + '–' + info.last + ' 个，共 ' + info.size + ' 个单词（' + esc(info.firstWord) + ' … ' + esc(info.lastWord) + '）</p>';
+			return '<details id="advanced-settings"' + (open ? ' open' : '') + ' style="margin-top:10px"><summary>高级设置：出题范围</summary>' +
+				'<label for="range-mode">范围方式</label><select id="range-mode">' + option('all', '全部单词') + option('latest', '最近新增的 N 个') + option('range', '按序号区间') + '</select>' +
+				fields + summary + '<p class="muted">序号即单词在词库中的顺序（表头下第一行为 1）。</p></details>';
+		}
 		function setupPanel() {
-			return '<section class="section"><p class="muted">' + (state.vocabularyCount ? '词库已载入 ' + state.vocabularyCount + ' 条' : '请先选择有效的 .xlsx 词库') + '</p>' +
-				(state.vocabularyCount ? '<label for="question-count">题目数量</label><select id="question-count"><option value="5">5 题</option><option value="10">10 题</option><option value="20">20 题</option><option value="custom">自定义</option></select><input id="custom-count" class="hidden" type="number" min="1" max="' + state.vocabularyCount + '" value="5" aria-label="自定义题目数量"><button id="start-session" style="margin-top:10px;width:100%">开始练习</button>' : '') + '</section>';
+			if (!state.vocabularyCount) return '<section class="section"><p class="muted">请先选择有效的 .xlsx 词库</p></section>';
+			const info = rangeInfo();
+			const size = info.size;
+			const preset = (value) => '<option value="' + value + '"' + (countChoice === String(value) ? ' selected' : '') + (value > size ? ' disabled' : '') + '>' + value + ' 题</option>';
+			const choice = (value, label) => '<option value="' + value + '"' + (countChoice === value ? ' selected' : '') + '>' + label + '</option>';
+			return '<section class="section"><p class="muted">词库已载入 ' + state.vocabularyCount + ' 条</p>' +
+				advancedPanel(info) +
+				'<label for="question-count">题目数量</label><select id="question-count">' + preset(5) + preset(10) + preset(20) + choice('all', '范围内全部（' + size + ' 题）') + choice('custom', '自定义') + '</select>' +
+				'<input id="custom-count" class="' + (countChoice === 'custom' ? '' : 'hidden') + '" type="number" min="1" max="' + size + '" value="' + customCount + '" aria-label="自定义题目数量">' +
+				'<button id="start-session" style="margin-top:10px;width:100%" ' + (size < 1 ? 'disabled' : '') + '>开始练习</button></section>';
+		}
+		function questionCount() {
+			const size = rangeInfo().size;
+			if (countChoice === 'all') return size;
+			if (countChoice === 'custom') return Number(customCount);
+			return Math.min(Number(countChoice), size);
+		}
+		function skippedIndexes() {
+			if (!state.session) return [];
+			return state.session.questions.map((question, index) => (question.forgotten && !(question.answer && question.answer.trim()) ? index : -1)).filter((index) => index >= 0);
+		}
+		function nextSkippedIndex() {
+			const skipped = skippedIndexes().filter((index) => index !== state.currentIndex);
+			if (!skipped.length) return -1;
+			const after = skipped.find((index) => index > state.currentIndex);
+			return after === undefined ? skipped[0] : after;
 		}
 		function questionPanel() {
 			const session = state.session;
@@ -89,16 +154,24 @@ export function buildWebviewHtml(cspSource: string, nonce: string): string {
 				input = '<p class="muted">在画板上手写日语</p><canvas id="canvas" width="900" height="240" aria-label="日语手写画板"></canvas>' +
 					'<div class="row"><button class="secondary" id="clear-canvas">清空画板</button><button id="recognize-answer" ' + (state.busy ? 'disabled' : '') + '>识别并提交</button></div>' +
 					'<label for="japanese-answer">日语答案（可修改）</label><input id="japanese-answer" value="' + esc(question.forgotten ? '' : question.answer) + '" autocomplete="off" placeholder="识别后可修改，也可直接输入">' +
-					'<div class="row" style="margin-top:8px"><button id="save-japanese-answer" ' + (state.busy ? 'disabled' : '') + '>保存日语答案</button><button class="secondary" id="forget-answer" ' + (state.busy ? 'disabled' : '') + '>忘了</button></div>';
+					'<div class="row" style="margin-top:8px"><button id="save-japanese-answer" ' + (state.busy ? 'disabled' : '') + '>保存日语答案</button><button class="secondary" id="forget-answer" ' + (state.busy ? 'disabled' : '') + '>跳过</button></div>';
 			} else {
 				input = '<label for="chinese-answer">中文含义</label><input id="chinese-answer" value="' + esc(question.forgotten ? '' : question.answer) + '" autocomplete="off" placeholder="输入中文答案">' +
-					'<div class="row" style="margin-top:8px"><button id="save-answer">保存本题</button><button class="secondary" id="forget-answer">忘了</button></div>';
+					'<div class="row" style="margin-top:8px"><button id="save-answer">保存本题</button><button class="secondary" id="forget-answer">跳过</button></div>';
 			}
-			const savedNote = question.forgotten ? '<p class="warning">本题已标记为忘了</p>' : (question.answer ? '<p class="success">本题已保存</p>' : '<p class="muted">已完成 ' + answerCount() + ' / ' + total + ' 题</p>');
+			const savedNote = question.forgotten ? '<p class="warning">本题已跳过</p>' : (question.answer ? '<p class="success">本题已保存</p>' : '<p class="muted">已完成 ' + answerCount() + ' / ' + total + ' 题</p>');
 			return '<section class="section"><div class="row"><span>第 ' + (state.currentIndex + 1) + ' / ' + total + ' 题</span><span class="muted" style="text-align:right">' + directionText(question) + '</span></div>' +
 				'<h2>' + esc(promptText(question)) + '</h2>' + input + '<div class="status" id="ocr-status">' + (state.busy || '') + '</div>' +
 				savedNote +
-				'<div class="row wrap" style="margin-top:12px"><button class="secondary" id="previous-question" ' + (state.currentIndex === 0 ? 'disabled' : '') + '>上一题</button><button class="secondary" id="next-question" ' + (state.currentIndex >= total - 1 ? 'disabled' : '') + '>下一题</button></div></section>';
+				'<div class="row wrap" style="margin-top:12px"><button class="secondary" id="previous-question" ' + (state.currentIndex === 0 ? 'disabled' : '') + '>上一题</button><button class="secondary" id="next-question" ' + (state.currentIndex >= total - 1 ? 'disabled' : '') + '>下一题</button></div>' +
+				skippedJumpButton(total) + '</section>';
+		}
+		function skippedJumpButton(total) {
+			const target = nextSkippedIndex();
+			const atEnd = state.currentIndex >= total - 1 || answerCount() === total;
+			if (target < 0 || !atEnd) return '';
+			const remaining = skippedIndexes().length;
+			return '<button id="jump-skipped" style="margin-top:8px;width:100%">跳到跳过的题：第 ' + (target + 1) + ' 题（共 ' + remaining + ' 道跳过）</button>';
 		}
 		function gradingPanel() {
 			if (!state.session || answerCount() !== state.session.questions.length || state.grades) return '';
@@ -116,7 +189,7 @@ export function buildWebviewHtml(cspSource: string, nonce: string): string {
 				if (!grade) return '';
 				const verdict = grade.result === 1 ? '正确' : grade.result === 2 ? '部分正确' : '错误';
 				const className = grade.result === 1 ? 'correct' : grade.result === 2 ? 'partial' : 'incorrect';
-				const userAnswer = question.forgotten ? '忘了' : question.answer;
+				const userAnswer = question.forgotten ? '跳过' : question.answer;
 				return '<article class="result-item ' + className + '"><p class="muted">第 ' + (index + 1) + ' 题 · ' + directionText(question) + '</p><p><strong>题目：</strong>' + esc(promptText(question)) + '</p><p><strong>你的答案：</strong>' + esc(userAnswer) + '</p><p><strong>参考答案：</strong>' + esc(referenceText(question)) + '</p><p class="verdict">' + verdict + '</p><p><strong>' + (question.forgotten ? '说明' : 'AI 说明') + '：</strong>' + esc(grade.reason) + '</p></article>';
 			}).join('');
 			return summary + '<section class="section"><h3>逐题结果</h3>' + items + '</section>';
@@ -158,9 +231,21 @@ export function buildWebviewHtml(cspSource: string, nonce: string): string {
 		function setStatus(message) { const target = document.getElementById('ocr-status'); if (target) target.textContent = message; }
 		function wireControls() {
 			const countSelect = document.getElementById('question-count');
-			if (countSelect) countSelect.addEventListener('change', () => document.getElementById('custom-count').classList.toggle('hidden', countSelect.value !== 'custom'));
+			if (countSelect) countSelect.addEventListener('change', () => { countChoice = countSelect.value; document.getElementById('custom-count').classList.toggle('hidden', countChoice !== 'custom'); });
+			const customInput = document.getElementById('custom-count');
+			if (customInput) customInput.addEventListener('input', () => { customCount = customInput.value; });
 			const start = document.getElementById('start-session');
-			if (start) start.addEventListener('click', () => { const selected = document.getElementById('question-count').value; const count = selected === 'custom' ? Number(document.getElementById('custom-count').value) : Number(selected); send('startSession', { count: count }); });
+			if (start) start.addEventListener('click', () => send('startSession', { count: questionCount(), range: practiceRange() }));
+			const advanced = document.getElementById('advanced-settings');
+			if (advanced) advanced.addEventListener('toggle', () => { advancedOpen = advanced.open; });
+			const rangeMode = document.getElementById('range-mode');
+			if (rangeMode) rangeMode.addEventListener('change', () => send('saveRange', { range: { mode: rangeMode.value } }));
+			[['range-latest', 'latest'], ['range-start', 'start'], ['range-end', 'end']].forEach(([id, key]) => {
+				const input = document.getElementById(id);
+				if (input) input.addEventListener('change', () => send('saveRange', { range: { [key]: Number(input.value) } }));
+			});
+			const jumpSkipped = document.getElementById('jump-skipped');
+			if (jumpSkipped) jumpSkipped.addEventListener('click', () => send('setQuestion', { index: nextSkippedIndex() }));
 			const configForm = document.getElementById('config-form');
 			if (configForm) configForm.addEventListener('submit', (event) => { event.preventDefault(); const form = new FormData(configForm); send('saveConfig', { config: { agentName: form.get('agentName'), baseUrl: form.get('baseUrl'), model: form.get('model'), apiKey: form.get('apiKey') } }); });
 			['choose-vocabulary', 'choose-first-vocabulary'].forEach((id) => { const button = document.getElementById(id); if (button) button.addEventListener('click', () => send('chooseVocabulary')); });

@@ -4,6 +4,12 @@ All notable changes to the "kotobatrainer" extension will be documented in this 
 
 Check [Keep a Changelog](http://keepachangelog.com/) for recommendations on how to structure this file.
 
+## [0.0.5]
+
+- Add an advanced setting that limits questions to all words, the latest N words, or a numbered range of the vocabulary.
+- Rename the “忘了” button to “跳过”.
+- On the last question, show a button that jumps straight to the skipped questions.
+
 ## [0.0.4]
 
 - Remove the extra hint shown on kana-to-Chinese questions.
