@@ -4,6 +4,10 @@ All notable changes to the "kotobatrainer" extension will be documented in this 
 
 Check [Keep a Changelog](http://keepachangelog.com/) for recommendations on how to structure this file.
 
+## [0.0.7]
+
+- Show words with a high error rate, split by question direction, so they can be reviewed directly.
+
 ## [0.0.6]
 
 - Add a weighted practice mode. Each word has a separate weight per question direction: wrong answers raise it, correct answers lower it, and partial answers leave it unchanged.

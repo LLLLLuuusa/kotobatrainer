@@ -9,6 +9,7 @@ KotobaTrainer is a Japanese vocabulary practice extension for the VS Code Explor
 - Recognize handwritten Japanese online through OCR.space Engine 1.
 - Grade with a copied prompt for any chat AI or directly through a configured OpenAI-compatible API.
 - Review correct, partial, and incorrect results and persist practice history.
+- List words with a high error rate, separately for each question direction.
 - Hide or show the practice view with the toolbar button or `Ctrl+Alt+H` while the view is focused. Press `Q` inside the view to toggle it.
 
 ## Vocabulary

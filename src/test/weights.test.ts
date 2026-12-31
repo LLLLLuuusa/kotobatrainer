@@ -7,7 +7,7 @@ import * as vscode from 'vscode';
 import { createPracticeSession, normalizePracticeRange, selectPracticeEntries, type PracticeRecord, type QuestionDirection, type VocabularyEntry } from '../domain';
 import { TrainerStorage } from '../storage';
 import { TrainerViewProvider } from '../viewProvider';
-import { drawWeightedQuestions, findTrackedWord, INITIAL_WEIGHT, MAX_WEIGHT, MIN_WEIGHT, nextWeight, syncWeights, type WeightStore } from '../weights';
+import { drawWeightedQuestions, findTrackedWord, INITIAL_WEIGHT, MAX_WEIGHT, MIN_WEIGHT, nextWeight, summarizeErrors, syncWeights, type WeightStore } from '../weights';
 
 type Row = [string, string, string];
 const teacher: Row = ['先生', 'せんせい', '老师'];
@@ -139,6 +139,33 @@ suite('KotobaTrainer weights', () => {
 		assert.strictEqual(store.words.length, 2);
 		assert.strictEqual(store.words[0].weights['zh-to-ja'], nextWeight(nextWeight(INITIAL_WEIGHT, 0), 0));
 		assert.strictEqual(store.words[1].weights['zh-to-ja'], nextWeight(INITIAL_WEIGHT, 0));
+	});
+
+	test('lists words with wrong answers from the highest error rate', () => {
+		const entries = sheet(teacher, coat, water);
+		const history = [
+			record(entries[0], 'zh-to-ja', 0),
+			record(entries[0], 'zh-to-ja', 1),
+			record(entries[1], 'kana-to-zh', 0),
+			record(entries[1], 'kana-to-zh', 0),
+			record(entries[2], 'zh-to-ja', 1),
+			record(entries[2], 'ja-to-zh', 2),
+		];
+		const store = syncWeights(undefined, entries, history);
+		const listed = summarizeErrors(store, history);
+		assert.deepStrictEqual(listed.map((item) => [item.japanese, item.direction, item.wrong, item.attempts, item.rate]), [
+			['コート', 'ja-to-zh', 2, 2, 1],
+			['先生', 'zh-to-ja', 1, 2, 0.5],
+		]);
+
+		const edited: Row = ['コート', 'こーと', '风衣'];
+		history.push(record(sheet(edited)[0], 'kana-to-zh', 1, lookup(store, coat).id));
+		syncWeights(store, sheet(teacher, edited), history);
+		const afterEdit = summarizeErrors(store, history);
+		assert.deepStrictEqual(afterEdit.map((item) => [item.japanese, item.chinese, item.wrong, item.attempts]), [
+			['コート', '风衣', 2, 3],
+			['先生', '老师', 1, 2],
+		]);
 	});
 
 	test('records weights through a practice session and survives a restart', async () => {

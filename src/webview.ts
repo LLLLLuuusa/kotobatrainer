@@ -37,6 +37,10 @@ export function buildWebviewHtml(cspSource: string, nonce: string): string {
 		.status { min-height: 20px; margin-top: 6px; color: var(--vscode-descriptionForeground); overflow-wrap: anywhere; }
 		#canvas { display: block; width: 100%; height: 160px; margin: 10px 0; border: 1px solid var(--vscode-input-border, var(--vscode-panel-border)); border-radius: 2px; background: #fff; touch-action: none; cursor: crosshair; }
 		.result-item { padding: 10px 0; border-bottom: 1px solid var(--vscode-panel-border); }
+		.error-list { max-height: 360px; overflow: auto; margin-top: 6px; }
+		.error-item { padding: 7px 0; border-bottom: 1px solid var(--vscode-panel-border); }
+		.error-item strong { overflow-wrap: anywhere; }
+		.error-meta { display: flex; justify-content: space-between; gap: 8px; color: var(--vscode-descriptionForeground); }
 		.result-item.correct { border-left: 3px solid var(--vscode-testing-iconPassed, #4caf50); padding-left: 8px; }
 		.result-item.partial { border-left: 3px solid var(--vscode-editorWarning-foreground, #d7ba7d); padding-left: 8px; }
 		.result-item.incorrect { border-left: 3px solid var(--vscode-testing-iconFailed, #f14c4c); padding-left: 8px; }
@@ -65,6 +69,7 @@ export function buildWebviewHtml(cspSource: string, nonce: string): string {
 		let countChoice = '5';
 		let customCount = 5;
 		let advancedOpen = null;
+		let errorsOpen = false;
 		function esc(value) { return String(value ?? '').replace(/[&<>"']/g, (char) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[char]); }
 		function send(type, payload) { vscode.postMessage(Object.assign({ type: type }, payload || {})); }
 		function setHidden(value) { state.hidden = value; overlay.classList.toggle('visible', value); }
@@ -116,6 +121,13 @@ export function buildWebviewHtml(cspSource: string, nonce: string): string {
 				'<label for="range-mode">范围方式</label><select id="range-mode">' + option('all', '全部单词') + option('latest', '最近新增的 N 个') + option('range', '按序号区间') + option('weighted', '按权重出题') + '</select>' +
 				fields + summary + (range.mode === 'weighted' ? '' : '<p class="muted">序号即单词在词库中的顺序（表头下第一行为 1）。</p>') + '</details>';
 		}
+		function errorPanel() {
+			const items = state.errorStats || [];
+			const rows = items.map((item) => '<div class="error-item"><strong>' + esc(item.japanese) + '</strong> <span class="muted">' + esc(item.kana) + ' · ' + esc(item.chinese) + '</span>' +
+				'<div class="error-meta"><span>' + (item.direction === 'zh-to-ja' ? '中文 → 日语' : '假名 → 中文') + '</span><span>错误 ' + item.wrong + ' / ' + item.attempts + ' · ' + Math.round(item.rate * 100) + '%' + (item.partial ? ' · 部分正确 ' + item.partial : '') + '</span></div></div>').join('');
+			return '<details id="error-review"' + (errorsOpen ? ' open' : '') + ' style="margin-top:10px"><summary>错误率较高的词汇（' + items.length + '）</summary>' +
+				(items.length ? '<div class="error-list">' + rows + '</div>' : '<p class="muted">还没有答错的记录。</p>') + '</details>';
+		}
 		function setupPanel() {
 			if (!state.vocabularyCount) return '<section class="section"><p class="muted">请先选择有效的 .xlsx 词库</p></section>';
 			const info = rangeInfo();
@@ -126,7 +138,8 @@ export function buildWebviewHtml(cspSource: string, nonce: string): string {
 				advancedPanel(info) +
 				'<label for="question-count">题目数量</label><select id="question-count">' + preset(5) + preset(10) + preset(20) + choice('all', '范围内全部（' + size + ' 题）') + choice('custom', '自定义') + '</select>' +
 				'<input id="custom-count" class="' + (countChoice === 'custom' ? '' : 'hidden') + '" type="number" min="1" max="' + size + '" value="' + customCount + '" aria-label="自定义题目数量">' +
-				'<button id="start-session" style="margin-top:10px;width:100%" ' + (size < 1 ? 'disabled' : '') + '>开始练习</button></section>';
+				'<button id="start-session" style="margin-top:10px;width:100%" ' + (size < 1 ? 'disabled' : '') + '>开始练习</button>' +
+				errorPanel() + '</section>';
 		}
 		function questionCount() {
 			const size = rangeInfo().size;
@@ -238,6 +251,8 @@ export function buildWebviewHtml(cspSource: string, nonce: string): string {
 			if (start) start.addEventListener('click', () => send('startSession', { count: questionCount(), range: practiceRange() }));
 			const advanced = document.getElementById('advanced-settings');
 			if (advanced) advanced.addEventListener('toggle', () => { advancedOpen = advanced.open; });
+			const errorReview = document.getElementById('error-review');
+			if (errorReview) errorReview.addEventListener('toggle', () => { errorsOpen = errorReview.open; });
 			const rangeMode = document.getElementById('range-mode');
 			if (rangeMode) rangeMode.addEventListener('change', () => send('saveRange', { range: { mode: rangeMode.value } }));
 			[['range-latest', 'latest'], ['range-start', 'start'], ['range-end', 'end']].forEach(([id, key]) => {

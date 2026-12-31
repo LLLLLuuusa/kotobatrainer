@@ -5,7 +5,7 @@ import { answeredQuestions, buildGradingPrompt, finalizeGrades, parseGradeRespon
 import { handwritingConfidenceThreshold, JapaneseHandwritingRecognizer } from './handwriting';
 import { findDefaultVocabulary, TrainerStorage, type PersistedProgress, type TrainerConfiguration } from './storage';
 import { buildWebviewHtml } from './webview';
-import { drawWeightedQuestions, findTrackedWord, type WeightStore } from './weights';
+import { drawWeightedQuestions, findTrackedWord, summarizeErrors, type ErrorStat, type WeightStore } from './weights';
 import { parseVocabularyWorkbook } from './workbook';
 
 interface ViewMessage {
@@ -31,6 +31,7 @@ export class TrainerViewProvider implements vscode.WebviewViewProvider {
 	private error = '';
 	private notice = '';
 	private busy = '';
+	private errorStats: ErrorStat[] = [];
 	private readonly recognizer: JapaneseHandwritingRecognizer;
 
 	constructor(
@@ -128,7 +129,7 @@ export class TrainerViewProvider implements vscode.WebviewViewProvider {
 		this.entries = entries;
 		this.configuration = { ...this.configuration, vocabularyUri: selection[0].fsPath };
 		await this.storage.saveConfiguration(this.configuration);
-		await this.trySyncWeights();
+		await this.refreshErrorStats();
 		this.error = '';
 		this.notice = `已载入 ${entries.length} 条词汇。`;
 		this.postState();
@@ -196,7 +197,7 @@ export class TrainerViewProvider implements vscode.WebviewViewProvider {
 			this.entries = [];
 			this.error = error instanceof Error ? error.message : String(error);
 		}
-		await this.trySyncWeights();
+		await this.refreshErrorStats();
 	}
 
 	/** Picks up workbook edits made while the extension was running. */
@@ -223,6 +224,15 @@ export class TrainerViewProvider implements vscode.WebviewViewProvider {
 			}
 		}
 		return store;
+	}
+
+	private async refreshErrorStats(): Promise<void> {
+		try {
+			const store = await this.syncWeights();
+			this.errorStats = summarizeErrors(store, await this.storage.loadRecords());
+		} catch (error) {
+			console.error('KotobaTrainer could not summarize errors', error);
+		}
 	}
 
 	/** Weight tracking must not block practice in the other modes. */
@@ -471,7 +481,7 @@ export class TrainerViewProvider implements vscode.WebviewViewProvider {
 		});
 		await this.storage.appendRecords(records);
 		await this.refreshVocabulary();
-		await this.trySyncWeights();
+		await this.refreshErrorStats();
 		await this.saveProgress();
 	}
 
@@ -482,7 +492,7 @@ export class TrainerViewProvider implements vscode.WebviewViewProvider {
 		this.error = '';
 		this.notice = '';
 		await this.refreshVocabulary();
-		await this.trySyncWeights();
+		await this.refreshErrorStats();
 		await this.saveProgress();
 		this.postState();
 	}
@@ -554,6 +564,7 @@ export class TrainerViewProvider implements vscode.WebviewViewProvider {
 				configPath: this.storage.configurationPath,
 				vocabularyCount: this.entries.length,
 				vocabularyWords: this.entries.map((entry) => entry.japanese),
+				errorStats: this.errorStats,
 				session: this.session,
 				grades: this.grades,
 				currentIndex: this.currentIndex,

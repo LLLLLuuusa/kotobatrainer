@@ -126,6 +126,10 @@ export class TrainerStorage {
 		await this.writeJson(this.progressPath, progress);
 	}
 
+	async loadRecords(): Promise<PracticeRecord[]> {
+		return await readJson<PracticeRecord[]>(this.recordsPath) ?? [];
+	}
+
 	async appendRecords(records: PracticeRecord[]): Promise<void> {
 		const existing = await readJson<PracticeRecord[]>(this.recordsPath) ?? [];
 		const recordedQuestionIds = new Set(existing.map((record) => record.questionId));

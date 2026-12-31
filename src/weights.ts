@@ -388,3 +388,57 @@ export function drawWeightedQuestions(
 	}
 	return drawn;
 }
+
+export interface ErrorStat {
+	japanese: string;
+	kana: string;
+	chinese: string;
+	direction: WeightDirection;
+	attempts: number;
+	wrong: number;
+	partial: number;
+	rate: number;
+}
+
+/**
+ * Lists active word and direction pairs that have been answered wrong at least once,
+ * ordered from the highest error rate. Skipped questions count as wrong.
+ */
+export function summarizeErrors(store: WeightStore, history: PracticeRecord[]): ErrorStat[] {
+	const lookup = createLookup(store);
+	const stats = new Map<string, ErrorStat & { word: TrackedWord }>();
+	for (const record of history) {
+		if (!isUsableRecord(record)) {
+			continue;
+		}
+		const word = lookup(record.vocabulary, record.wordId);
+		if (!word?.active) {
+			continue;
+		}
+		const direction = weightDirection(record.direction);
+		const key = `${word.id}\0${direction}`;
+		const stat = stats.get(key) ?? {
+			word,
+			japanese: word.japanese,
+			kana: word.kana,
+			chinese: word.chinese,
+			direction,
+			attempts: 0,
+			wrong: 0,
+			partial: 0,
+			rate: 0,
+		};
+		stat.attempts++;
+		if (record.result === 0) {
+			stat.wrong++;
+		} else if (record.result === 2) {
+			stat.partial++;
+		}
+		stats.set(key, stat);
+	}
+	return [...stats.values()]
+		.filter((stat) => stat.wrong > 0)
+		.map(({ word, ...stat }) => ({ ...stat, rate: stat.wrong / stat.attempts }))
+		.sort((left, right) => right.rate - left.rate || right.wrong - left.wrong || right.attempts - left.attempts
+			|| left.japanese.localeCompare(right.japanese, 'ja'));
+}
