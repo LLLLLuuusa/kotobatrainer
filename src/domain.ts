@@ -57,6 +57,10 @@ export function normalizeKana(value: string): string {
 	);
 }
 
+// FIND ME,MONIKA!
+// 我始终坚信这世上存在过的东西，它就永远不会消失。
+// 而在漫长的时间长河里，我终究会迷路
+// 但是我相信，你一定会找到我
 export function entriesSharingKana(entries: VocabularyEntry[], kana: string): VocabularyEntry[] {
 	const key = normalizeKana(kana);
 	const seen = new Set<string>();
